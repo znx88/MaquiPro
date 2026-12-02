@@ -45,11 +45,20 @@ let landmarker, stream, frame, cameraGeneration=0, lastVideo=-1, lastScan=0;
 let candidate='', candidateSince=0, latched='', lastAction=-Infinity, history=[];
 const video=$('cameraVideo'), canvas=$('handCanvas');
 function cameraStatus(s){$('handStatus').textContent=s;$('stateCamera').textContent='Cámara: '+s;}
+let handsLoading;
 async function loadHands(){
  if(landmarker)return;
- const {HandLandmarker,FilesetResolver}=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm');
- const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm');
- landmarker=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+ if(handsLoading)return handsLoading;
+ handsLoading=(async()=>{
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+  const {HandLandmarker,FilesetResolver}=await import(base+'/vision_bundle.mjs');
+  const vision=await FilesetResolver.forVisionTasks(base+'/wasm');
+  landmarker=await HandLandmarker.createFromOptions(vision,{
+   baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'CPU'},
+   runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:0.35,minHandPresenceConfidence:0.35,minTrackingConfidence:0.35
+  });
+ })();
+ try{await handsLoading;}finally{handsLoading=null;}
 }
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 function angle(a,b,c){const x=a.x-b.x,y=a.y-b.y,z=c.x-b.x,w=c.y-b.y;return Math.acos(Math.max(-1,Math.min(1,(x*z+y*w)/(Math.hypot(x,y)*Math.hypot(z,w)||1))));}
@@ -59,7 +68,7 @@ function classify(hands,now){
  const h=hands[0], x=1-h[0].x; // coordenada de la vista espejo
  history.push({x,y:h[0].y,t:now});history=history.filter(p=>now-p.t<650);
  const first=history[0];if(first && Math.abs(x-first.x)>0.20 && Math.abs(h[0].y-first.y)<0.16){history=[];return x<first.x?'Abrir puerta':'Cerrar puerta';}
- const fingers=[8,12,16,20].map(i=>angle(h[i-3],h[i-2],h[i])>2.45 && dist(h[i],h[0])>dist(h[i-2],h[0])*1.15);
+ const fingers=[8,12,16,20].map(i=>angle(h[i-3],h[i-2],h[i])>2.15 && dist(h[i],h[0])>dist(h[i-2],h[0])*1.05);
  const thumbUp=h[4].y<h[3].y && h[4].y<h[6].y && angle(h[2],h[3],h[4])>2.4 && dist(h[4],h[9])>dist(h[3],h[9]);
  if(fingers.every(Boolean))return 'Iniciar carga';
  if(fingers.every(f=>!f))return thumbUp?'Confirmar tarea':'Pausar operación';
@@ -76,7 +85,7 @@ function scan(now){
  if(gesture!==candidate){candidate=gesture;candidateSince=now;}
  if(!gesture && now-candidateSince>250)latched='';
  const swipe=gesture==='Abrir puerta'||gesture==='Cerrar puerta';
- if(gesture && (swipe||now-candidateSince>=850) && gesture!==latched && now-lastAction>=1500){executeAction(gesture,'Gestos');lastAction=now;latched=gesture;}
+ if(gesture && (swipe||now-candidateSince>=650) && gesture!==latched && now-lastAction>=1500){executeAction(gesture,'Gestos');lastAction=now;latched=gesture;}
  $('handStatus').textContent=gesture?'Gesto detectado: '+gesture:(hands.length?'Mano detectada. Esperando gesto.':'Cámara activa. Muestra las manos.');
  }}catch(e){console.error('Detección:',e);cameraStatus('Cámara activa, error de detección: '+e.message);return;}
  frame=requestAnimationFrame(scan);
@@ -88,7 +97,7 @@ async function startCamera(){
  cameraStatus('Solicitando permiso de cámara…');
  try {
   if(!navigator.mediaDevices?.getUserMedia)throw Error('Abre la web en localhost o HTTPS');
-  const acquired=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+  const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'},width:{ideal:640},height:{ideal:480}},audio:false});
   if(generation!==cameraGeneration){acquired.getTracks().forEach(t=>t.stop());return;}
   stream=acquired;
   video.srcObject=stream;
@@ -103,7 +112,7 @@ async function startCamera(){
    await loadHands();
    if(generation!==cameraGeneration)return;
    lastVideo=-1;lastScan=0;
-   cameraStatus('Activa');
+   cameraStatus('Activa. Muestra la mano completa.');
    frame=requestAnimationFrame(scan);
   } catch(e) {
    if(generation!==cameraGeneration)return;
