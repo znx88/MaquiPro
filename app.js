@@ -78,15 +78,44 @@ function scan(now){
  const swipe=gesture==='Abrir puerta'||gesture==='Cerrar puerta';
  if(gesture && (swipe||now-candidateSince>=850) && gesture!==latched && now-lastAction>=1500){executeAction(gesture,'Gestos');lastAction=now;latched=gesture;}
  $('handStatus').textContent=gesture?'Gesto detectado: '+gesture:(hands.length?'Mano detectada. Esperando gesto.':'Cámara activa. Muestra las manos.');
- }}catch(e){stopCamera();cameraStatus('Error de detección: '+e.message);return;}
+ }}catch(e){console.error('Detección:',e);cameraStatus('Cámara activa, error de detección: '+e.message);return;}
  frame=requestAnimationFrame(scan);
 }
 async function startCamera(){
- const generation=++cameraGeneration;$('startCamera').disabled=true;$('stopCamera').disabled=false;cameraStatus('Solicitando permiso y cargando MediaPipe…');
- try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Abre la web en localhost o HTTPS');
- const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});if(generation!==cameraGeneration){acquired.getTracks().forEach(t=>t.stop());return;}stream=acquired;video.srcObject=stream;await loadHands();if(generation!==cameraGeneration)return;await video.play();if(generation!==cameraGeneration)return;
- $('cameraPlaceholder').hidden=true;$('cameraPlaceholder').style.display='none';video.hidden=false;canvas.hidden=false;video.style.transform='scaleX(-1)';canvas.style.transform='scaleX(-1)';lastVideo=-1;lastScan=0;cameraStatus('Activa');frame=requestAnimationFrame(scan);
- }catch(e){if(generation!==cameraGeneration)return;stopCamera();cameraStatus(e.name==='NotAllowedError'?'Permiso denegado. Usa los botones manuales.':'No se pudo activar: '+e.message);}
+ const generation=++cameraGeneration;
+ $('startCamera').disabled=true;
+ $('stopCamera').disabled=false;
+ cameraStatus('Solicitando permiso de cámara…');
+ try {
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('Abre la web en localhost o HTTPS');
+  const acquired=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+  if(generation!==cameraGeneration){acquired.getTracks().forEach(t=>t.stop());return;}
+  stream=acquired;
+  video.srcObject=stream;
+  video.autoplay=true;video.muted=true;video.playsInline=true;
+  $('cameraPlaceholder').hidden=true;$('cameraPlaceholder').style.display='none';
+  video.hidden=false;canvas.hidden=false;
+  video.style.transform='scaleX(-1)';canvas.style.transform='scaleX(-1)';
+  await video.play();
+  if(generation!==cameraGeneration)return;
+  cameraStatus('Cámara activa. Cargando MediaPipe…');
+  try {
+   await loadHands();
+   if(generation!==cameraGeneration)return;
+   lastVideo=-1;lastScan=0;
+   cameraStatus('Activa');
+   frame=requestAnimationFrame(scan);
+  } catch(e) {
+   if(generation!==cameraGeneration)return;
+   console.error('MediaPipe:',e);
+   cameraStatus('Cámara activa, reconocimiento no disponible: '+e.message);
+  }
+ } catch(e) {
+  if(generation!==cameraGeneration)return;
+  console.error('Cámara:',e);
+  stopCamera();
+  cameraStatus(e.name+': '+e.message);
+ }
 }
 function stopCamera(){++cameraGeneration;cancelAnimationFrame(frame);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true;canvas.hidden=true;$('cameraPlaceholder').hidden=false;$('cameraPlaceholder').style.display='';$('startCamera').disabled=false;$('stopCamera').disabled=true;history=[];candidate='';latched='';cameraStatus('Apagada');}
 $('startCamera').onclick=startCamera;$('stopCamera').onclick=stopCamera;
