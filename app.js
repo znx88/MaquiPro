@@ -50,13 +50,19 @@ async function loadHands(){
  if(landmarker)return;
  if(handsLoading)return handsLoading;
  handsLoading=(async()=>{
-  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
-  const {HandLandmarker,FilesetResolver}=await import(base+'/vision_bundle.mjs');
-  const vision=await FilesetResolver.forVisionTasks(base+'/wasm');
-  landmarker=await HandLandmarker.createFromOptions(vision,{
-   baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'CPU'},
-   runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:0.35,minHandPresenceConfidence:0.35,minTrackingConfidence:0.35
-  });
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240';
+  if(!window.Hands){
+   await new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src=base+'/hands.js';script.crossOrigin='anonymous';
+    script.onload=resolve;script.onerror=()=>reject(Error('No se pudo descargar MediaPipe Hands'));
+    document.head.appendChild(script);
+   });
+  }
+  const hands=new window.Hands({locateFile:file=>base+'/'+file});
+  hands.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:0.4,minTrackingConfidence:0.4});
+  await hands.initialize();
+  landmarker=hands;
  })();
  try{await handsLoading;}finally{handsLoading=null;}
 }
@@ -79,16 +85,26 @@ function drawHands(hands){
  const links=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
  for(const h of hands){ctx.strokeStyle='#22c55e';ctx.lineWidth=3;for(const chain of links){ctx.beginPath();chain.forEach((i,j)=>{const x=h[i].x*canvas.width,y=h[i].y*canvas.height;j?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}ctx.fillStyle='#fff';for(const p of h){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,3,0,Math.PI*2);ctx.fill();}}
 }
-function scan(now){
+async function scan(now){
+ const generation=cameraGeneration;
  if(!stream)return;
- try{if(video.readyState>=2 && video.currentTime!==lastVideo && now-lastScan>=65){lastVideo=video.currentTime;lastScan=now;const hands=landmarker.detectForVideo(video,now).landmarks;drawHands(hands);const gesture=classify(hands,now);
- if(gesture!==candidate){candidate=gesture;candidateSince=now;}
- if(!gesture && now-candidateSince>250)latched='';
- const swipe=gesture==='Abrir puerta'||gesture==='Cerrar puerta';
- if(gesture && (swipe||now-candidateSince>=650) && gesture!==latched && now-lastAction>=1500){executeAction(gesture,'Gestos');lastAction=now;latched=gesture;}
- $('handStatus').textContent=gesture?'Gesto detectado: '+gesture:(hands.length?'Mano detectada. Esperando gesto.':'Cámara activa. Muestra las manos.');
- }}catch(e){console.error('Detección:',e);cameraStatus('Cámara activa, error de detección: '+e.message);return;}
- frame=requestAnimationFrame(scan);
+ try{
+  if(video.readyState>=2 && video.currentTime!==lastVideo && now-lastScan>=65){
+   lastVideo=video.currentTime;lastScan=now;
+   let detected=[];
+   landmarker.onResults(results=>{detected=results.multiHandLandmarks||[];});
+   await landmarker.send({image:video});
+   if(generation!==cameraGeneration||!stream)return;
+   drawHands(detected);
+   const gesture=classify(detected,now);
+   if(gesture!==candidate){candidate=gesture;candidateSince=now;}
+   if(!gesture && now-candidateSince>250)latched='';
+   const swipe=gesture==='Abrir puerta'||gesture==='Cerrar puerta';
+   if(gesture&&(swipe||now-candidateSince>=650)&&gesture!==latched&&now-lastAction>=1500){executeAction(gesture,'Gestos');lastAction=now;latched=gesture;}
+   $('handStatus').textContent=gesture?'Gesto detectado: '+gesture:(detected.length?'Mano detectada. Esperando gesto.':'Cámara activa. Muestra las manos.');
+  }
+ }catch(e){if(generation===cameraGeneration)cameraStatus('Error de reconocimiento: '+e.message);return;}
+ if(generation===cameraGeneration&&stream)frame=requestAnimationFrame(scan);
 }
 async function startCamera(){
  const generation=++cameraGeneration;
